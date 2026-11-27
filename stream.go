@@ -9,9 +9,9 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/EmreCogac/Rstp-to-hls-stream-go/internal/hls"
-	"github.com/EmreCogac/Rstp-to-hls-stream-go/internal/rtph264"
-	"github.com/EmreCogac/Rstp-to-hls-stream-go/internal/rtsp"
+	"github.com/EmreCogac/rtsp2hls-go/internal/hls"
+	"github.com/EmreCogac/rtsp2hls-go/internal/rtph264"
+	"github.com/EmreCogac/rtsp2hls-go/internal/rtsp"
 )
 
 // Stream converts one H.264 RTSP source to HLS. Create one with New.

@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/EmreCogac/Rstp-to-hls-stream-go/internal/rtph264"
+	"github.com/EmreCogac/rtsp2hls-go/internal/rtph264"
 )
 
 func frame(pts uint64, idr bool) rtph264.AccessUnit {

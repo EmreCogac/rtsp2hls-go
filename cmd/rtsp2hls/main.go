@@ -18,7 +18,7 @@ import (
 	"strings"
 	"syscall"
 
-	rtsp2hls "github.com/EmreCogac/Rstp-to-hls-stream-go"
+	rtsp2hls "github.com/EmreCogac/rtsp2hls-go"
 )
 
 func main() {

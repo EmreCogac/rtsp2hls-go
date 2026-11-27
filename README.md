@@ -1,11 +1,12 @@
-# rtsp2hls
+# rtsp2hls-go
 
-[![Go Reference](https://pkg.go.dev/badge/github.com/EmreCogac/Rstp-to-hls-stream-go.svg)](https://pkg.go.dev/github.com/EmreCogac/Rstp-to-hls-stream-go)
-[![CI](https://github.com/EmreCogac/Rstp-to-hls-stream-go/actions/workflows/ci.yml/badge.svg)](https://github.com/EmreCogac/Rstp-to-hls-stream-go/actions/workflows/ci.yml)
+[![Go Reference](https://pkg.go.dev/badge/github.com/EmreCogac/rtsp2hls-go.svg)](https://pkg.go.dev/github.com/EmreCogac/rtsp2hls-go)
+[![CI](https://github.com/EmreCogac/rtsp2hls-go/actions/workflows/ci.yml/badge.svg)](https://github.com/EmreCogac/rtsp2hls-go/actions/workflows/ci.yml)
 
 A Go library and CLI that reads an RTSP camera and serves HLS over HTTP. It
 uses only the Go standard library; there is no external executable or module
 dependency.
+The Go package and CLI command are both named `rtsp2hls`.
 
 > Türkçe: RTSP kamera yayınını HLS'e çevirip HTTP üzerinden sunan, yalnızca Go
 > standart kütüphanesini kullanan kütüphane ve komut satırı aracı.
@@ -27,7 +28,7 @@ dependency.
 ## CLI
 
 ```sh
-go install github.com/EmreCogac/Rstp-to-hls-stream-go/cmd/rtsp2hls@latest
+go install github.com/EmreCogac/rtsp2hls-go/cmd/rtsp2hls@latest
 
 RTSP_PASS=secret rtsp2hls -url rtsp://192.168.1.10/stream1 -user admin -cors
 # playlist: http://localhost:8080/index.m3u8
@@ -40,7 +41,7 @@ supported. Run `rtsp2hls -h` for options (`-out`, `-addr`, `-segment`,
 ## Library
 
 ```sh
-go get github.com/EmreCogac/Rstp-to-hls-stream-go
+go get github.com/EmreCogac/rtsp2hls-go
 ```
 
 ```go

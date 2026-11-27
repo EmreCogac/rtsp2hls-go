@@ -17,7 +17,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/EmreCogac/Rstp-to-hls-stream-go/internal/sdp"
+	"github.com/EmreCogac/rtsp2hls-go/internal/sdp"
 )
 
 const (

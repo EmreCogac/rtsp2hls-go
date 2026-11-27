@@ -10,8 +10,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/EmreCogac/Rstp-to-hls-stream-go/internal/mpegts"
-	"github.com/EmreCogac/Rstp-to-hls-stream-go/internal/rtph264"
+	"github.com/EmreCogac/rtsp2hls-go/internal/mpegts"
+	"github.com/EmreCogac/rtsp2hls-go/internal/rtph264"
 )
 
 const PlaylistName = "index.m3u8"
