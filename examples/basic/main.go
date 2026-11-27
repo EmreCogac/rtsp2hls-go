@@ -19,7 +19,6 @@ func main() {
 		Username:  os.Getenv("RTSP_USER"),
 		Password:  os.Getenv("RTSP_PASS"),
 		OutputDir: "./hls",
-		Stderr:    os.Stderr,
 		OnError: func(err error) {
 			log.Printf("stream stopped; retrying: %v", err)
 		},
@@ -31,7 +30,7 @@ func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
 
-	// Run ffmpeg in the background and reconnect if it exits.
+	// Keep the RTSP stream running and reconnect if it exits.
 	go func() {
 		if err := s.Run(ctx); err != nil {
 			log.Fatalf("stream stopped: %v", err)

@@ -2,18 +2,23 @@ package rtsp2hls
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/url"
 	"os"
-	"os/exec"
-	"path/filepath"
-	"strconv"
 	"strings"
+	"sync"
+
+	"github.com/EmreCogac/Rstp-to-hls-stream-go/internal/hls"
+	"github.com/EmreCogac/Rstp-to-hls-stream-go/internal/rtph264"
+	"github.com/EmreCogac/Rstp-to-hls-stream-go/internal/rtsp"
 )
 
-// Stream converts a single RTSP source to HLS. Create one with New.
+// Stream converts one H.264 RTSP source to HLS. Create one with New.
 type Stream struct {
-	cfg Config
+	cfg       Config
+	segmenter *hls.Segmenter
+	startMu   sync.Mutex
 }
 
 // New validates cfg, applies defaults and creates cfg.OutputDir.
@@ -25,88 +30,87 @@ func New(cfg Config) (*Stream, error) {
 	if err := os.MkdirAll(cfg.OutputDir, 0o755); err != nil {
 		return nil, fmt.Errorf("rtsp2hls: create output dir: %w", err)
 	}
-	return &Stream{cfg: cfg}, nil
+	segmenter, err := hls.New(cfg.OutputDir, cfg.SegmentSeconds, cfg.ListSize)
+	if err != nil {
+		return nil, fmt.Errorf("rtsp2hls: load playlist: %w", err)
+	}
+	return &Stream{cfg: cfg, segmenter: segmenter}, nil
 }
 
-// Dir returns the directory the playlist and segments are written to.
+// Dir returns the directory containing the playlist and segments.
 func (s *Stream) Dir() string { return s.cfg.OutputDir }
 
-// Start runs ffmpeg and blocks until it exits or ctx is cancelled. It
-// returns nil when ctx was cancelled, otherwise the ffmpeg error. ffmpeg is
-// not restarted; callers that want that should call Start in a loop.
-func (s *Stream) Start(ctx context.Context) error {
-	cmd := exec.CommandContext(ctx, s.cfg.FFmpegPath, s.args()...)
-	cmd.Stdout = s.cfg.Stdout
-	cmd.Stderr = s.cfg.Stderr
-
-	err := cmd.Run()
+// Start reads one RTSP connection until it fails or ctx is cancelled. It
+// returns nil on cancellation and preserves playlist state for a later Start.
+func (s *Stream) Start(ctx context.Context) (result error) {
+	if ctx.Err() != nil {
+		return nil
+	}
+	if !s.startMu.TryLock() {
+		return errors.New("rtsp2hls: stream is already running")
+	}
+	defer s.startMu.Unlock()
+	c, err := rtsp.Dial(ctx, s.cfg.RTSPURL, s.cfg.Username, s.cfg.Password)
+	if err != nil {
+		if ctx.Err() != nil {
+			return nil
+		}
+		return s.safeError(err)
+	}
+	defer c.Close()
+	defer func() {
+		if err := s.segmenter.Close(); err != nil && result == nil && ctx.Err() == nil {
+			result = s.safeError(err)
+		}
+	}()
+	video := c.Video()
+	dep := rtph264.New(video.PayloadType, video.SPS, video.PPS)
+	s.log("RTSP stream started")
+	err = c.Read(ctx, func(packet []byte) error {
+		units, err := dep.Push(packet)
+		if err != nil {
+			return err
+		}
+		for _, au := range units {
+			if err := s.segmenter.Write(au); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
 	if ctx.Err() != nil {
 		return nil
 	}
 	if err != nil {
-		return fmt.Errorf("rtsp2hls: ffmpeg: %s", s.redact(err.Error()))
+		return s.safeError(err)
 	}
 	return nil
 }
 
-// args builds the ffmpeg command line.
-func (s *Stream) args() []string {
-	c := s.cfg
-	a := []string{
-		"-rtsp_transport", c.Transport,
-		"-i", s.sourceURL(),
-		"-c:v", c.VideoCodec,
-	}
-	if c.VideoCodec != "copy" {
-		// HLS can only cut segments on keyframes. Encoders default to a
-		// keyframe every ~250 frames, which would stretch segments to many
-		// seconds regardless of -hls_time, so force one per segment.
-		a = append(a, "-force_key_frames", fmt.Sprintf("expr:gte(t,n_forced*%d)", c.SegmentSeconds))
-	}
-	a = append(a, c.ExtraArgs...)
-	a = append(a,
-		"-f", "hls",
-		"-hls_time", strconv.Itoa(c.SegmentSeconds),
-		"-hls_start_number_source", "epoch",
-	)
-	if c.ListSize > 0 {
-		a = append(a,
-			"-hls_list_size", strconv.Itoa(c.ListSize),
-			"-hls_flags", "delete_segments+append_list",
-		)
-	} else {
-		a = append(a, "-hls_list_size", "0", "-hls_flags", "append_list")
-	}
-	return append(a, filepath.Join(c.OutputDir, PlaylistName))
+func (s *Stream) safeError(err error) error {
+	return errors.New(s.redact(err.Error()))
 }
 
-// sourceURL returns RTSPURL with Username/Password injected.
-func (s *Stream) sourceURL() string {
-	c := s.cfg
-	if c.Username == "" && c.Password == "" {
-		return c.RTSPURL
+func (s *Stream) log(message string) {
+	if s.cfg.Logger != nil {
+		s.cfg.Logger.Info(s.redact(message))
 	}
-	u, err := url.Parse(c.RTSPURL)
-	if err != nil { // already checked by validate
-		return c.RTSPURL
-	}
-	if c.Password != "" {
-		u.User = url.UserPassword(c.Username, c.Password)
-	} else {
-		u.User = url.User(c.Username)
-	}
-	return u.String()
 }
 
-// redact masks the configured password, in both raw and URL-escaped form.
-func (s *Stream) redact(msg string) string {
-	p := s.cfg.Password
-	if p == "" {
-		return msg
+func (s *Stream) redact(message string) string {
+	passwords := []string{s.cfg.Password}
+	if u, err := url.Parse(s.cfg.RTSPURL); err == nil && u.User != nil {
+		if p, ok := u.User.Password(); ok {
+			passwords = append(passwords, p)
+		}
 	}
-	// Replace the escaped form first: it is what appears inside URLs, and
-	// replacing the raw form first could leave a partial match behind.
-	escaped := strings.TrimPrefix(url.UserPassword("", p).String(), ":")
-	msg = strings.ReplaceAll(msg, escaped, "***")
-	return strings.ReplaceAll(msg, p, "***")
+	for _, password := range passwords {
+		if password == "" {
+			continue
+		}
+		escaped := strings.TrimPrefix(url.UserPassword("", password).String(), ":")
+		message = strings.ReplaceAll(message, escaped, "***")
+		message = strings.ReplaceAll(message, password, "***")
+	}
+	return message
 }

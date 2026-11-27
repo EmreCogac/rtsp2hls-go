@@ -3,7 +3,7 @@ package rtsp2hls
 import (
 	"errors"
 	"fmt"
-	"io"
+	"log/slog"
 	"net/url"
 )
 
@@ -25,16 +25,8 @@ type Config struct {
 	// it does not exist.
 	OutputDir string
 
-	// FFmpegPath is the ffmpeg binary. Default "ffmpeg".
-	FFmpegPath string
-
-	// Transport is the RTSP transport passed to -rtsp_transport.
-	// Default "tcp".
+	// Transport currently accepts only "tcp" (the default).
 	Transport string
-
-	// VideoCodec is passed to -c:v. Default "libx264"; use "copy" to
-	// remux without re-encoding.
-	VideoCodec string
 
 	// SegmentSeconds is the HLS segment length. Default 4.
 	SegmentSeconds int
@@ -44,37 +36,23 @@ type Config struct {
 	// keeps every segment (unbounded playlist).
 	ListSize int
 
-	// ExtraArgs are additional ffmpeg arguments, inserted after the
-	// input and codec options and before the HLS output options.
-	ExtraArgs []string
+	// Logger receives diagnostic messages. Nil disables logging. Credentials
+	// are removed from messages before they are logged.
+	Logger *slog.Logger
 
-	// Stdout and Stderr receive ffmpeg's output. Nil discards it. Note
-	// that ffmpeg may print the input URL, including credentials.
-	Stdout io.Writer
-	Stderr io.Writer
-
-	// OnError is called when Run retries after ffmpeg exits. Errors from
-	// this package have the configured password masked. Nil is allowed.
+	// OnError is called when Run retries after a stream error. Nil is allowed.
 	OnError func(error)
 }
 
 const (
-	defaultFFmpeg    = "ffmpeg"
 	defaultTransport = "tcp"
-	defaultCodec     = "libx264"
 	defaultSegment   = 4
 	defaultListSize  = 6
 )
 
 func (c *Config) applyDefaults() {
-	if c.FFmpegPath == "" {
-		c.FFmpegPath = defaultFFmpeg
-	}
 	if c.Transport == "" {
 		c.Transport = defaultTransport
-	}
-	if c.VideoCodec == "" {
-		c.VideoCodec = defaultCodec
 	}
 	if c.SegmentSeconds == 0 {
 		c.SegmentSeconds = defaultSegment
@@ -93,6 +71,9 @@ func (c Config) validate() error {
 	}
 	if c.SegmentSeconds < 0 {
 		return fmt.Errorf("rtsp2hls: SegmentSeconds must be positive, got %d", c.SegmentSeconds)
+	}
+	if c.Transport != "tcp" {
+		return fmt.Errorf("rtsp2hls: unsupported Transport %q (only tcp is supported)", c.Transport)
 	}
 	u, err := url.Parse(c.RTSPURL)
 	if err != nil {

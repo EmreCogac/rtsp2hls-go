@@ -3,17 +3,26 @@
 [![Go Reference](https://pkg.go.dev/badge/github.com/EmreCogac/Rstp-to-hls-stream-go.svg)](https://pkg.go.dev/github.com/EmreCogac/Rstp-to-hls-stream-go)
 [![CI](https://github.com/EmreCogac/Rstp-to-hls-stream-go/actions/workflows/ci.yml/badge.svg)](https://github.com/EmreCogac/Rstp-to-hls-stream-go/actions/workflows/ci.yml)
 
-Turn an RTSP camera stream into HLS that browsers can play. A small Go
-library (and CLI) that drives [ffmpeg](https://ffmpeg.org) and serves the
-result over HTTP. Standard library only, no other dependencies.
+A Go library and CLI that reads an RTSP camera and serves HLS over HTTP. It
+uses only the Go standard library; there is no external executable or module
+dependency.
 
-> Türkçe: RTSP kamera akışını ffmpeg ile HLS'e çevirip HTTP üzerinden sunan
-> küçük bir Go kütüphanesi ve komut satırı aracı.
+> Türkçe: RTSP kamera yayınını HLS'e çevirip HTTP üzerinden sunan, yalnızca Go
+> standart kütüphanesini kullanan kütüphane ve komut satırı aracı.
 
-## Requirements
+## Requirements and limits
 
-- Go 1.21+
-- `ffmpeg` on `PATH` (or set `Config.FFmpegPath` / `-ffmpeg`)
+- Go 1.21 or newer.
+- H.264 video over RTSP/TCP or RTSPS/TLS. UDP and other video codecs are not
+  supported. A source without H.264 returns an explicit error.
+- Audio tracks are ignored. The H.264 stream is copied without re-encoding.
+- B-frames are not supported: presentation and decoding timestamps are treated
+  as equal (PTS = DTS).
+- Segments start only on IDR frames. Set the camera's I-frame interval (GOP)
+  close to the requested segment duration. For example, 25 fps and 4-second
+  segments call for GOP 100. A longer GOP produces longer segments.
+- Each stream needs its own output directory. The built-in HTTP handler has no
+  authentication; use a reverse proxy or firewall for private streams.
 
 ## CLI
 
@@ -21,20 +30,18 @@ result over HTTP. Standard library only, no other dependencies.
 go install github.com/EmreCogac/Rstp-to-hls-stream-go/cmd/rtsp2hls@latest
 
 RTSP_PASS=secret rtsp2hls -url rtsp://192.168.1.10/stream1 -user admin -cors
-# playlist: http://localhost:8080/stream/index.m3u8
+# playlist: http://localhost:8080/index.m3u8
 ```
 
-Prefer the `RTSP_URL`, `RTSP_USER` and `RTSP_PASS` environment variables over
-flags: flag values are visible in the process list. Run `rtsp2hls -h` for all
-options (`-out`, `-addr`, `-segment`, `-list-size`, `-codec`, `-ffmpeg`, `-cors`, `-v`).
+`RTSP_URL`, `RTSP_USER` and `RTSP_PASS` environment variables are also
+supported. Run `rtsp2hls -h` for options (`-out`, `-addr`, `-segment`,
+`-list-size`, `-cors`, `-v`). `-v` enables diagnostic logging.
 
 ## Library
 
 ```sh
 go get github.com/EmreCogac/Rstp-to-hls-stream-go
 ```
-
-All-in-one (ffmpeg + HTTP server, stops when `ctx` is cancelled):
 
 ```go
 s, err := rtsp2hls.New(rtsp2hls.Config{
@@ -47,40 +54,23 @@ if err != nil {
 	log.Fatal(err)
 }
 log.Fatal(s.Serve(ctx, ":8080", rtsp2hls.CORS("*", s.Handler())))
+// http://localhost:8080/index.m3u8
 ```
 
-Or embed it in your own server:
+`Serve` runs the stream and HTTP server together. To use your own HTTP server,
+call `go s.Run(ctx)` and mount `s.Handler()` on a route. `Run` retries failed
+RTSP connections with exponential backoff from 1 to 30 seconds. `Start` runs
+one connection and returns when it closes. Both preserve the playlist between
+connections and add `#EXT-X-DISCONTINUITY` on reconnect. `Config.Logger` enables
+diagnostics; `Config.OnError` receives each retry error.
 
-```go
-go s.Run(ctx) // retries if ffmpeg exits; blocks until ctx is cancelled
-
-mux := http.NewServeMux()
-mux.Handle("/stream/", http.StripPrefix("/stream/", s.Handler()))
-```
+| Option | Default | Notes |
+|---|---:|---|
+| `Transport` | `tcp` | The only supported value |
+| `SegmentSeconds` | `4` | Actual cuts depend on IDR frames |
+| `ListSize` | `6` | Old segments are removed; negative keeps all |
 
 See [examples/basic](examples/basic) for a complete program.
-
-### Defaults
-
-| Option           | Default   | Notes                                                   |
-|------------------|-----------|---------------------------------------------------------|
-| `Transport`      | `tcp`     | `-rtsp_transport`                                       |
-| `VideoCodec`     | `libx264` | `copy` skips re-encoding (much lighter on CPU)          |
-| `SegmentSeconds` | `4`       |                                                         |
-| `ListSize`       | `6`       | old segments are deleted; negative keeps everything     |
-
-`Run` and `Serve` retry ffmpeg with exponential backoff (1 to 30 seconds) if
-the camera drops or ffmpeg exits. `Start` runs ffmpeg once and returns its exit
-error. A missing ffmpeg binary causes `Run` and `Serve` to return immediately.
-Set `Config.OnError` to log each failed attempt; the CLI logs retries by default.
-Use a dedicated `OutputDir` for each stream so the playlist and segments are
-not mixed with other files.
-
-To verify conversion against a live RTSP source:
-
-```sh
-RTSP_TEST_URL=rtsp://127.0.0.1:8554/test go test -run TestRTSPToHLS -v
-```
 
 ## Playing the stream
 
@@ -89,22 +79,18 @@ RTSP_TEST_URL=rtsp://127.0.0.1:8554/test go test -run TestRTSPToHLS -v
 <script src="https://cdn.jsdelivr.net/npm/hls.js@1"></script>
 <script>
   const hls = new Hls();
-  hls.loadSource("http://localhost:8080/stream/index.m3u8");
+  hls.loadSource("http://localhost:8080/index.m3u8");
   hls.attachMedia(document.getElementById("v"));
 </script>
 ```
 
-Safari plays the `.m3u8` URL natively. Cross-origin pages need CORS (`-cors`
+Safari can play the playlist natively. Cross-origin pages need CORS (`-cors`
 or `rtsp2hls.CORS`).
 
-## Security notes
+## Tests
 
-- Credentials are passed to ffmpeg inside the RTSP URL, so they are visible
-  in the process list on the host running ffmpeg. They are masked in errors
-  returned by this package, but ffmpeg's own output (`Stdout`/`Stderr`, `-v`)
-  can contain them.
-- The HTTP server has no authentication. Put it behind a reverse proxy or
-  firewall if the stream is private.
+`go test -race ./...` includes an in-process RTSP server that exercises Digest
+authentication, interleaved RTP, HLS segmentation, reconnection, and TEARDOWN.
 
 ## License
 

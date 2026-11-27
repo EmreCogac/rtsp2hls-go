@@ -1,7 +1,10 @@
-// Package rtsp2hls converts an RTSP camera stream into HLS using ffmpeg and
-// serves the result over HTTP.
+// Package rtsp2hls copies H.264 video from an RTSP camera into HLS using only
+// the Go standard library, and serves the result over HTTP.
 //
-// ffmpeg must be installed and available on PATH (or set Config.FFmpegPath).
+// RTSP-over-TCP and RTSPS are supported. Audio is ignored. The input must
+// contain H.264 without B-frames, because PTS is treated as DTS. Segment
+// boundaries require IDR frames, so the camera GOP should match the desired
+// segment length.
 //
 // Minimal usage:
 //
