@@ -1,4 +1,6 @@
-go.mod
-go.sum
 index.html
-
+hls/
+*.m3u8
+*.ts
+bin/
+*.exe

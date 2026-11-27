@@ -1,0 +1,53 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  test:
+    strategy:
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: stable
+      - run: go vet ./...
+      - run: go test ./...
+
+  rtsp-integration:
+    runs-on: ubuntu-latest
+    services:
+      mediamtx:
+        image: bluenviron/mediamtx:1.21.3
+        env:
+          MTX_RTSPTRANSPORTS: tcp
+        ports:
+          - 8554:8554
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: stable
+      - name: Convert a live RTSP stream to HLS
+        env:
+          RTSP_TEST_URL: rtsp://127.0.0.1:8554/test
+        run: |
+          if ! command -v ffmpeg >/dev/null; then
+            sudo apt-get update
+            sudo apt-get install -y ffmpeg
+          fi
+          ffmpeg -nostdin -hide_banner -loglevel error -re \
+            -f lavfi -i testsrc=size=320x240:rate=15 \
+            -c:v libx264 -preset ultrafast -tune zerolatency \
+            -pix_fmt yuv420p -g 15 \
+            -f rtsp -rtsp_transport tcp "$RTSP_TEST_URL" \
+            >publisher.log 2>&1 &
+          publisher=$!
+          trap 'kill "$publisher" 2>/dev/null || true' EXIT
+          sleep 2
+          go test -run '^TestRTSPToHLS$' -v || { cat publisher.log; exit 1; }
